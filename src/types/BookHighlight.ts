@@ -14,11 +14,12 @@ export type BookHighlightInput = Omit<BookHighlight, "created_at"> & {
   created_at: Date | string
 }
 
-export type KoreaderBookHighlightInput = Omit<
+export type DeviceBookHighlightInput = Omit<
   BookHighlightInput,
   "google_id" | "user_email" | "is_note" | "book_hash" | "device_code" | "page"
 > & {
-  book_hash: string
+  book_hash?: string
+  googleId?: string
   device_code: string
   page: number | string
   isNote?: boolean

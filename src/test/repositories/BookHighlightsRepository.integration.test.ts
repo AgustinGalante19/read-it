@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDatabase } from '@/test/db/setupTestDb';
+import { POST } from '@/app/api/koreader/highlights/route';
 import bookHighlightsRepository from '@/services/repositories/BookHighlightsRepository';
 import bookRepository from '@/services/repositories/BookRepository';
 import type { BookHighlightInput } from '@/types/BookHighlight';
@@ -18,6 +19,8 @@ vi.mock('@/services/StorageService', () => ({
   uploadBookThumbnail: vi.fn(),
   removeBookThumbnail: vi.fn(),
 }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/services/UserService', () => ({ getUserEmail: vi.fn() }));
 
 const highlight: BookHighlightInput = {
   id: 0,
@@ -30,6 +33,21 @@ const highlight: BookHighlightInput = {
   page: 12,
   created_at: '2026-11-24T10:00:00Z',
 };
+
+const ocrRequest = {
+  device_code: 'dev',
+  googleId: 'g1',
+  highlight_text: 'Edited OCR text',
+  page: 42,
+  created_at: '2026-11-24T07:00:00-03:00',
+};
+
+function sendHighlight(body: object) {
+  return POST(new Request('http://localhost/api/koreader/highlights', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }));
+}
 
 describe('BookHighlightsRepository (integration)', () => {
   beforeEach(() => {
@@ -48,6 +66,47 @@ describe('BookHighlightsRepository (integration)', () => {
   afterEach(async () => {
     await testDb.db.destroy();
     testDb.sqlite.close();
+  });
+
+  it('saves an OCR quote to the physical book in the device owner’s library', async () => {
+    const response = await sendHighlight(ocrRequest);
+
+    expect(response.status).toBe(200);
+    expect(await testDb.db.selectFrom('readit_books_highlights').selectAll().execute()).toMatchObject([{
+      book_hash: null,
+      device_code: null,
+      google_id: 'g1',
+      user_email: 'user@test.com',
+      highlight_text: 'Edited OCR text',
+      page: 42,
+      created_at: '2026-11-24T10:00:00.000Z',
+      is_note: 0,
+    }]);
+    expect(await bookHighlightsRepository.getAllUserHighlights('other@test.com')).toEqual([]);
+  });
+
+  it('rejects a googleId that exists only in another user’s library', async () => {
+    testDb.sqlite.exec(`
+      INSERT INTO readit_books (google_id, title, user_email)
+      VALUES ('g2', 'Another reader’s book', 'other@test.com');
+    `);
+    const response = await sendHighlight({ ...ocrRequest, googleId: 'g2' });
+
+    expect(response.status).toBe(404);
+    expect(await testDb.db.selectFrom('readit_books_highlights').select('id').execute()).toEqual([]);
+  });
+
+  it.each([
+    ['both book identifiers', { book_hash: 'file-hash' }],
+    ['no book identifier', { googleId: undefined }],
+    ['a blank Google ID', { googleId: ' ' }],
+    ['a missing page', { page: undefined }],
+    ['a missing timestamp', { created_at: undefined }],
+  ])('rejects an OCR request with %s before inserting', async (_case, fields) => {
+    const response = await sendHighlight({ ...ocrRequest, ...fields });
+
+    expect(response.status).toBe(400);
+    expect(await testDb.db.selectFrom('readit_books_highlights').select('id').execute()).toEqual([]);
   });
 
   it('retrieves a physical book citation and note without assigning a hash', async () => {

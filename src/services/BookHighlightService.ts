@@ -1,7 +1,7 @@
 "use server"
 
 import {
-  KoreaderBookHighlightInput,
+  DeviceBookHighlightInput,
   BookHighlightPreview,
   BookHighlightWithBook,
 } from "@/types/BookHighlight"
@@ -22,34 +22,48 @@ function revalidateHighlights(googleId: string) {
 }
 
 export async function addBookHighlight(
-  highlightData: KoreaderBookHighlightInput,
+  highlightData: DeviceBookHighlightInput,
 ): Promise<Result<string> & { status?: number }> {
   try {
-    const { isNote = false, ...highlight } = highlightData
+    const {
+      book_hash, googleId, device_code, highlight_text, created_at, id,
+      page: inputPage, isNote = false,
+    } = highlightData
     if (typeof isNote !== "boolean") {
       return { success: false, error: "isNote must be a boolean", status: 400 }
     }
-    const page = typeof highlightData.page === "number"
-      ? highlightData.page
-      : typeof highlightData.page === "string" && highlightData.page.trim()
-        ? Number(highlightData.page)
+    const hasBookHash = book_hash !== undefined
+    const hasGoogleId = googleId !== undefined
+    const bookIdentifier = book_hash ?? googleId
+    if (hasBookHash === hasGoogleId || typeof bookIdentifier !== "string" || !bookIdentifier.trim()) {
+      return { success: false, error: "Provide exactly one of book_hash or googleId", status: 400 }
+    }
+
+    const page = typeof inputPage === "number"
+      ? inputPage
+      : typeof inputPage === "string" && inputPage.trim()
+        ? Number(inputPage)
         : NaN
-    if (!validHighlight(highlightData.highlight_text, page) ||
-      typeof highlightData.book_hash !== "string" || !highlightData.book_hash.trim() ||
-      typeof highlightData.device_code !== "string" || !highlightData.device_code.trim()) {
+    if (!validHighlight(highlight_text, page) ||
+      typeof device_code !== "string" || !device_code.trim()) {
       return { success: false, error: "Invalid highlight data", status: 400 }
     }
 
-    const book = await bookRepository.findBookByHashAndDevice(
-      highlightData.book_hash,
-      highlightData.device_code,
-    )
+    const book = hasBookHash
+      ? await bookRepository.findBookByHashAndDevice(bookIdentifier, device_code)
+      : await bookRepository.findBookByGoogleIdAndDevice(bookIdentifier, device_code)
     if (!book) {
-      return { success: false, error: "Book not linked to this device", status: 404 }
+      const error = hasBookHash ? "Book not linked to this device" : "Book not found in this device's library"
+      return { success: false, error, status: 404 }
     }
 
     await bookHighlightsRepository.createHighlight({
-      ...highlight,
+      id,
+      book_hash: hasBookHash ? bookIdentifier : null,
+      // OCR highlights belong to the library and survive removal of the mobile device.
+      device_code: hasBookHash ? device_code : null,
+      highlight_text,
+      created_at,
       page,
       google_id: book.google_id,
       user_email: book.user_email,

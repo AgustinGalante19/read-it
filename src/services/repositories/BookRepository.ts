@@ -207,13 +207,26 @@ class BookRepository {
     hash: string,
     deviceCode: string,
   ): Promise<{ google_id: string; user_email: string } | undefined> {
+    return this.booksForDevice(deviceCode)
+      .where("rb.book_hash", "=", hash)
+      .executeTakeFirst()
+  }
+
+  async findBookByGoogleIdAndDevice(
+    googleId: string,
+    deviceCode: string,
+  ): Promise<{ google_id: string; user_email: string } | undefined> {
+    return this.booksForDevice(deviceCode)
+      .where("rb.google_id", "=", googleId)
+      .executeTakeFirst()
+  }
+
+  private booksForDevice(deviceCode: string) {
     return db
       .selectFrom("readit_books as rb")
       .innerJoin("readit_user_devices as rud", "rb.user_email", "rud.user_email")
       .select(["rb.google_id", "rud.user_email"])
-      .where("rb.book_hash", "=", hash)
       .where("rud.device_code", "=", deviceCode)
-      .executeTakeFirst()
   }
 
   async recordLastReadingInfo({
