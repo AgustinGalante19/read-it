@@ -4,7 +4,7 @@ import { validateDeviceCode } from '@/lib/validateDevice';
 import { db } from '@/services/database/kysely';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   ctx: RouteContext<'/api/koreader/books/[deviceCode]'>,
 ) {
   const { deviceCode } = await ctx.params;
@@ -14,9 +14,10 @@ export async function GET(
     return Response.json({ error: validation.error }, { status: 401 });
   }
 
+  const includeAllBooks = req.nextUrl.searchParams.get('books') === 'ALL';
   const result = await db
     .selectFrom('readit_books as rb')
-    .fullJoin('readit_user_devices as rud', 'rb.user_email', 'rud.user_email')
+    .innerJoin('readit_user_devices as rud', 'rb.user_email', 'rud.user_email')
     .select(({ fn, val }) => [
       'rb.id',
       'rb.google_id as googleId',
@@ -25,10 +26,10 @@ export async function GET(
       ),
     ])
     .where('rud.device_code', '=', deviceCode)
-    .where((eb) =>
-      eb.or([
-        eb('rb.id_book_status', '=', BookStatus.READING),
-        eb('rb.id_book_status', '=', BookStatus.WANT_TO_READ),
+    .$if(!includeAllBooks, (query) =>
+      query.where('rb.id_book_status', 'in', [
+        BookStatus.READING,
+        BookStatus.WANT_TO_READ,
       ]),
     )
     .execute();

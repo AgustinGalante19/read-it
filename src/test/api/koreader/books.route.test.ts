@@ -1,59 +1,88 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GET } from '@/app/api/koreader/books/[deviceCode]/route';
+import { createTestDatabase } from '@/test/db/setupTestDb';
+import { BookStatus } from '@/types/Book';
 
-vi.mock('@/lib/validateDevice', () => ({
-  validateDeviceCode: vi.fn(),
-}));
+let testDb: ReturnType<typeof createTestDatabase>;
 
 vi.mock('@/services/database/kysely', () => ({
-  db: {
-    selectFrom: vi.fn(),
+  get db() {
+    return testDb.db;
   },
 }));
 
-import { GET } from '@/app/api/koreader/books/[deviceCode]/route';
-import { validateDeviceCode } from '@/lib/validateDevice';
-import { db } from '@/services/database/kysely';
-
-const mockedValidate = vi.mocked(validateDeviceCode);
-const mockedDb = vi.mocked(db);
+function getBooks(deviceCode: string, query = '') {
+  const request = new NextRequest(
+    `http://localhost/api/koreader/books/${deviceCode}${query}`,
+  );
+  return GET(request, { params: Promise.resolve({ deviceCode }) });
+}
 
 describe('GET /api/koreader/books/[deviceCode]', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testDb = createTestDatabase();
+    testDb.sqlite.exec(`
+      INSERT INTO readit_book_status (id, cd_status, ds_status) VALUES
+        (${BookStatus.WANT_TO_READ}, 'WANT_TO_READ', 'Want to read'),
+        (${BookStatus.READING}, 'READING', 'Reading'),
+        (${BookStatus.READ}, 'READ', 'Read'),
+        (${BookStatus.NOT_FINISH}, 'NOT_FINISH', 'Not finished');
+      INSERT INTO readit_users (email) VALUES ('reader@test.com'), ('empty@test.com'), ('other@test.com');
+      INSERT INTO readit_user_devices (device_code, user_email) VALUES
+        ('reader', 'reader@test.com'), ('empty', 'empty@test.com'), ('other', 'other@test.com');
+      INSERT INTO readit_books (google_id, title, authors, user_email, id_book_status) VALUES
+        ('want', 'Want to read', 'Author', 'reader@test.com', ${BookStatus.WANT_TO_READ}),
+        ('reading', 'Reading', 'Author', 'reader@test.com', ${BookStatus.READING}),
+        ('read', 'Read', 'Author', 'reader@test.com', ${BookStatus.READ}),
+        ('unfinished', 'Unfinished', 'Author', 'reader@test.com', ${BookStatus.NOT_FINISH}),
+        ('unclassified', 'Unclassified', 'Author', 'reader@test.com', NULL),
+        ('other', 'Another user’s book', 'Author', 'other@test.com', ${BookStatus.READING});
+    `);
   });
 
-  it('returns 401 when device invalid', async () => {
-    mockedValidate.mockResolvedValue({ valid: false, error: 'Invalid device' });
-
-    const response = await GET(
-      {} as any,
-      { params: Promise.resolve({ deviceCode: 'd' }) } as any,
-    );
-
-    expect(response.status).toBe(401);
+  afterEach(async () => {
+    await testDb.db.destroy();
+    testDb.sqlite.close();
   });
 
-  it('returns books list when device valid', async () => {
-    mockedValidate.mockResolvedValue({ valid: true });
-    mockedDb.selectFrom.mockReturnValue({
-      fullJoin: () => ({
-        select: () => ({
-          where: () => ({
-            where: () => ({
-              execute: vi.fn().mockResolvedValue([{ id: 1 }]),
-            }),
-          }),
-        }),
-      }),
-    } as any);
+  it.each(['', '?books=DEFAULT', '?books=unknown'])(
+    'returns only reading and want-to-read books with query %j',
+    async (query) => {
+      const response = await getBooks('reader', query);
 
-    const response = await GET(
-      {} as any,
-      { params: Promise.resolve({ deviceCode: 'd' }) } as any,
-    );
+      expect(response.status).toBe(200);
+      const books = await response.json();
+      expect(books).toHaveLength(2);
+      expect(books).toEqual(
+        expect.arrayContaining([
+          { id: 1, googleId: 'want', bookInfo: 'Want to read - Author' },
+          { id: 2, googleId: 'reading', bookInfo: 'Reading - Author' },
+        ]),
+      );
+    },
+  );
+
+  it('returns every book in the device owner’s library with books=ALL', async () => {
+    const response = await getBooks('reader', '?books=ALL');
 
     expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body).toHaveLength(1);
+    const books = await response.json();
+    expect(books.map((book: { googleId: string }) => book.googleId).sort()).toEqual([
+      'read', 'reading', 'unclassified', 'unfinished', 'want',
+    ]);
+  });
+
+  it('returns an empty list when the device owner has no books', async () => {
+    const response = await getBooks('empty', '?books=ALL');
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([]);
+  });
+
+  it('returns 401 for an invalid device even with books=ALL', async () => {
+    const response = await getBooks('invalid', '?books=ALL');
+
+    expect(response.status).toBe(401);
   });
 });
