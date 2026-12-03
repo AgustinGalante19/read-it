@@ -1,38 +1,39 @@
-import { BookStatus } from '@/types/Book';
-import { NextRequest } from 'next/server';
-import { validateDeviceCode } from '@/lib/validateDevice';
-import { db } from '@/services/database/kysely';
+import { BookStatus } from "@/types/Book"
+import { NextRequest } from "next/server"
+import { validateDeviceCode } from "@/lib/validateDevice"
+import { db } from "@/services/database/kysely"
 
 export async function GET(
   req: NextRequest,
-  ctx: RouteContext<'/api/koreader/books/[deviceCode]'>,
+  ctx: RouteContext<"/api/koreader/books/[deviceCode]">,
 ) {
-  const { deviceCode } = await ctx.params;
+  const { deviceCode } = await ctx.params
 
-  const validation = await validateDeviceCode(deviceCode);
+  const validation = await validateDeviceCode(deviceCode)
   if (!validation.valid) {
-    return Response.json({ error: validation.error }, { status: 401 });
+    return Response.json({ error: validation.error }, { status: 401 })
   }
 
-  const includeAllBooks = req.nextUrl.searchParams.get('books') === 'ALL';
+  const includeAllBooks = req.nextUrl.searchParams.get("books") === "ALL"
   const result = await db
-    .selectFrom('readit_books as rb')
-    .innerJoin('readit_user_devices as rud', 'rb.user_email', 'rud.user_email')
+    .selectFrom("readit_books as rb")
+    .innerJoin("readit_user_devices as rud", "rb.user_email", "rud.user_email")
     .select(({ fn, val }) => [
-      'rb.id',
-      'rb.google_id as googleId',
-      fn<string>('concat', ['rb.title', val(' - '), 'rb.authors']).as(
-        'bookInfo',
+      "rb.id",
+      "thumbnail_url as thumbnailUrl",
+      "rb.google_id as googleId",
+      fn<string>("concat", ["rb.title", val(" - "), "rb.authors"]).as(
+        "bookInfo",
       ),
     ])
-    .where('rud.device_code', '=', deviceCode)
+    .where("rud.device_code", "=", deviceCode)
     .$if(!includeAllBooks, (query) =>
-      query.where('rb.id_book_status', 'in', [
+      query.where("rb.id_book_status", "in", [
         BookStatus.READING,
         BookStatus.WANT_TO_READ,
       ]),
     )
-    .execute();
+    .execute()
 
-  return Response.json(result);
+  return Response.json(result)
 }
