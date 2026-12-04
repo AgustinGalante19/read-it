@@ -5,6 +5,19 @@ import { db } from "../database/kysely"
 import { sql } from "kysely"
 import { removeBookThumbnail, uploadBookThumbnail } from "../StorageService"
 
+function logThumbnailError(context: string, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error)
+  process.stderr.write(`${context}: ${message}\n`)
+}
+
+async function removeStoredThumbnail(key: string | null): Promise<void> {
+  try {
+    await removeBookThumbnail(key)
+  } catch (error) {
+    logThumbnailError(`Error removing book thumbnail ${key}`, error)
+  }
+}
+
 class BookRepository {
   async findBooksByStatus(
     userEmail: string,
@@ -76,33 +89,45 @@ class BookRepository {
 
     if (thumbnailUrl?.trim()) {
       try {
-        const uploaded = await uploadBookThumbnail(
-          bookData.google_id,
-          thumbnailUrl,
-        )
-        thumbnailUrl = uploaded.url
-        thumbnailKey = uploaded.key
-      } catch {
-        thumbnailUrl = bookData.thumbnail_url
+        thumbnailKey = await uploadBookThumbnail(thumbnailUrl)
+        thumbnailUrl = null
+      } catch (error) {
+        logThumbnailError(`Error uploading book thumbnail for ${bookData.google_id}`, error)
       }
     }
 
-    await db
-      .insertInto("readit_books")
-      .values({
-        google_id: bookData.google_id,
-        title: bookData.title,
-        thumbnail_url: thumbnailUrl,
-        thumbnail_key: thumbnailKey,
-        authors: bookData.authors,
-        publish_date: bookData.publish_date,
-        page_count: bookData.page_count,
-        tags: bookData.tags,
-        user_email: bookData.user_email,
-        id_book_status: 1,
-        book_type_id: 1,
-      })
-      .execute()
+    try {
+      await db
+        .insertInto("readit_books")
+        .values({
+          google_id: bookData.google_id,
+          title: bookData.title,
+          thumbnail_url: thumbnailUrl,
+          thumbnail_key: thumbnailKey,
+          authors: bookData.authors,
+          publish_date: bookData.publish_date,
+          page_count: bookData.page_count,
+          tags: bookData.tags,
+          user_email: bookData.user_email,
+          id_book_status: 1,
+          book_type_id: 1,
+        })
+        .execute()
+    } catch (error) {
+      if (thumbnailKey) {
+        try {
+          // A failed response can arrive after Turso committed the insert.
+          const saved = await db.selectFrom("readit_books")
+            .select("id")
+            .where("thumbnail_key", "=", thumbnailKey)
+            .executeTakeFirst()
+          if (!saved) await removeStoredThumbnail(thumbnailKey)
+        } catch (checkError) {
+          logThumbnailError(`Error checking book thumbnail ${thumbnailKey}`, checkError)
+        }
+      }
+      throw error
+    }
   }
 
   async updateBookStatus(
@@ -174,10 +199,7 @@ class BookRepository {
       .returning("thumbnail_key")
       .executeTakeFirst()
     if (deleted) {
-      await removeBookThumbnail(googleId, deleted.thumbnail_key).catch((error) => {
-        const message = error instanceof Error ? error.message : String(error)
-        process.stderr.write(`Error removing book thumbnail: ${message}\n`)
-      })
+      await removeStoredThumbnail(deleted.thumbnail_key)
     }
   }
 

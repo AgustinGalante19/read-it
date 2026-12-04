@@ -2,7 +2,7 @@ import { LibsqlDialect } from '@libsql/kysely-libsql';
 import { Kysely } from 'kysely';
 
 const legacyBase = 'https://read-it.site/';
-const keyPattern = /^(?:books\/)?[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp|gif|avif)$/;
+const keyPattern = /^(?:books\/)?([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp|gif|avif))$/;
 const localBase = new URL(process.env.THUMBNAIL_BASE_URL);
 if (localBase.protocol !== 'https:' || localBase.username || localBase.password || localBase.search || localBase.hash) {
   throw new Error('THUMBNAIL_BASE_URL must be an HTTPS directory URL');
@@ -23,8 +23,8 @@ try {
     .where('thumbnail_url', 'like', legacyBase + '%')
     .execute();
   const entries = rows.map((row) => {
-    const key = row.thumbnail_url.slice(legacyBase.length);
-    if (!keyPattern.test(key)) throw new Error(`Unexpected legacy thumbnail key for row ${row.id}`);
+    const key = keyPattern.exec(row.thumbnail_url.slice(legacyBase.length))?.[1];
+    if (!key) throw new Error(`Unexpected legacy thumbnail key for row ${row.id}`);
     return { ...row, key };
   });
   const keys = [...new Set(entries.map((entry) => entry.key))];

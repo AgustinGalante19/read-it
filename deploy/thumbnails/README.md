@@ -1,10 +1,10 @@
 # Self-hosted thumbnails
 
-Keep the existing files at the root and in `books/` under
-`/home/agustinnb/Proyectos/read-it/thumbnails`. The Nginx container serves
-`/thumbnails/<key>` and accepts authenticated `PUT` and `DELETE` on the same
-paths. Caddy terminates HTTPS. The storage container listens only on the
-shared Docker network.
+Store each cover directly under `/home/agustinnb/Proyectos/read-it/thumbnails`.
+Nginx serves `/thumbnails/<filename>` and accepts authenticated `PUT` and
+`DELETE` on that path. Requests to legacy `books/` and `books/uploads/`
+paths are mapped to the same file. Caddy terminates HTTPS. The storage
+container listens only on the shared Docker network.
 
 ## Start the storage service
 
@@ -44,8 +44,8 @@ read-it-nb.duckdns.org {
 }
 ```
 
-Check from outside the LAN that both a root cover and a `books/` cover
-return `200` over HTTPS. Check that an unauthenticated write returns `401`.
+Check from outside the LAN that a cover returns `200` over HTTPS at both
+its root and legacy URLs. Check that an unauthenticated write returns `401`.
 Exercise authenticated upload, read and delete using a new test key.
 
 ## Switch the Vercel app
@@ -54,11 +54,11 @@ Exercise authenticated upload, read and delete using a new test key.
    [the schema migration](../../scripts/migrations/20261126_thumbnail_keys.sql).
 2. Set `THUMBNAIL_BASE_URL=https://read-it-nb.duckdns.org/thumbnails/` and
    `THUMBNAIL_WRITE_PASSWORD` in Vercel, then deploy the app. New uploads use
-   unique keys under `books/uploads/`. Removing a book deletes its own new
-   upload. For migrated shared covers, remove a file only after confirming
-   that no library row references its key.
-3. Run the backfill from the repository root with the Turso and thumbnail
-   variables in your shell or `.env.local`:
+   unique filenames in the thumbnail directory. Removing a book deletes its own
+   upload. Migrated covers can be shared across libraries.
+3. For an existing database with legacy covers whose keys still need to
+   be set, run the backfill from the repository root with the Turso and
+   thumbnail variables in your shell or `.env.local`:
 
    ```sh
    node --env-file=.env.local scripts/backfill-thumbnail-keys.mjs
@@ -66,6 +66,5 @@ Exercise authenticated upload, read and delete using a new test key.
    ```
 
    Both commands verify all pending cover URLs over HTTPS. Only `--apply`
-   writes to Turso. Existing URLs are kept as fallbacks, including external
-   covers. R2 can be retired once the library, calendar, highlights and new
-   book workflow have been verified against the new storage.
+   writes to Turso. The app builds hosted cover URLs from `thumbnail_key`
+   and serves external cover URLs when a book has no hosted key.

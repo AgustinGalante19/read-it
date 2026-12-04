@@ -2,6 +2,7 @@ import { BookStatus } from "@/types/Book"
 import { NextRequest } from "next/server"
 import { validateDeviceCode } from "@/lib/validateDevice"
 import { db } from "@/services/database/kysely"
+import { resolveThumbnailUrl } from "@/services/storage/thumbnail-urls"
 
 export async function GET(
   req: NextRequest,
@@ -20,7 +21,8 @@ export async function GET(
     .innerJoin("readit_user_devices as rud", "rb.user_email", "rud.user_email")
     .select(({ fn, val }) => [
       "rb.id",
-      "thumbnail_url as thumbnailUrl",
+      "rb.thumbnail_key as thumbnailKey",
+      "rb.thumbnail_url as thumbnailFallback",
       "rb.google_id as googleId",
       fn<string>("concat", ["rb.title", val(" - "), "rb.authors"]).as(
         "bookInfo",
@@ -35,5 +37,8 @@ export async function GET(
     )
     .execute()
 
-  return Response.json(result)
+  return Response.json(result.map(({ thumbnailKey, thumbnailFallback, ...book }) => ({
+    ...book,
+    thumbnailUrl: resolveThumbnailUrl(thumbnailKey, thumbnailFallback, req.nextUrl.origin),
+  })))
 }

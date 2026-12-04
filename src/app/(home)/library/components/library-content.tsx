@@ -1,20 +1,27 @@
-'use client';
+"use client"
 
-import { useEffect, useState, useTransition } from 'react';
-import { BookCheck, BookIcon, BookMarked, BookX, CircleAlert, Highlighter } from 'lucide-react';
-import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import { Book, BookStatus } from '@/types/Book';
-import type { Result } from '@/types/Result';
-import Option from '../types/Option';
-import BookCard from '@/components/book/book-card';
-import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
-import { getMyBooks } from '@/services/BookService';
-import bookHelper from '@/services/helpers/BookHelper';
-import StatusSelection from './status-selection';
-import { LibraryBooksSkeleton } from './page-fallback';
-import { libraryGridClassName } from './library-layout';
+import { useEffect, useState, useTransition } from "react"
+import {
+  BookCheck,
+  BookIcon,
+  BookMarked,
+  BookX,
+  CircleAlert,
+  Highlighter,
+} from "lucide-react"
+import Link from "next/link"
+import { useSearchParams } from "next/navigation"
+import { Book, BookStatus } from "@/types/Book"
+import type { Result } from "@/types/Result"
+import Option from "../types/Option"
+import BookCard from "@/components/book/book-card"
+import { Button } from "@/components/ui/button"
+import { Label } from "@/components/ui/label"
+import { getMyBooks } from "@/services/BookService"
+import bookHelper from "@/services/helpers/BookHelper"
+import StatusSelection from "./status-selection"
+import { LibraryBooksSkeleton } from "./page-fallback"
+import { libraryGridClassName } from "./library-layout"
 import {
   Empty,
   EmptyContent,
@@ -22,59 +29,78 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from '@/components/ui/empty';
+} from "@/components/ui/empty"
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
-} from '@/components/ui/input-group';
+} from "@/components/ui/input-group"
 
 const options: Option[] = [
-  { id: 1, value: BookStatus.READ, label: 'Read', icon: <BookCheck /> },
-  { id: 3, value: BookStatus.ALL, label: 'Saved Books', icon: <BookMarked /> },
-  { id: 4, value: BookStatus.READING, label: 'Reading', icon: <BookIcon /> },
-  { id: 2, value: BookStatus.WANT_TO_READ, label: 'Want to Read', icon: <BookX /> },
-];
+  { id: 1, value: BookStatus.READ, label: "Read", icon: <BookCheck /> },
+  { id: 3, value: BookStatus.ALL, label: "Saved Books", icon: <BookMarked /> },
+  { id: 4, value: BookStatus.READING, label: "Reading", icon: <BookIcon /> },
+  {
+    id: 2,
+    value: BookStatus.WANT_TO_READ,
+    label: "Want to Read",
+    icon: <BookX />,
+  },
+]
 
 export default function LibraryContent() {
-  const [library, setLibrary] = useState<Result<Book[]> | null>(null);
-  const [bookStatus, setBookStatus] = useState<Option>(options[0]);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [retryCount, setRetryCount] = useState(0);
-  const [isPending, startTransition] = useTransition();
-  const readStatus = useSearchParams().get('status');
-  const isLoading = library === null || isPending;
+  const [library, setLibrary] = useState<Result<Book[]> | null>(null)
+  const [bookStatus, setBookStatus] = useState<Option>(options[0])
+  const [searchTerm, setSearchTerm] = useState("")
+  const [retryCount, setRetryCount] = useState(0)
+  const [isPending, startTransition] = useTransition()
+  const readStatus = useSearchParams().get("status")
+  const isLoading = library === null || isPending
 
   useEffect(() => {
-    let active = true;
+    let active = true
     startTransition(async () => {
       try {
-        const response = await getMyBooks(BookStatus.ALL);
-        if (!active) return;
-        setLibrary(response);
-        setBookStatus(options.find((option) => option.value === Number(readStatus || BookStatus.READ)) ?? options[0]);
+        const response = await getMyBooks(BookStatus.ALL)
+        console.log(response)
+        if (!active) return
+        setLibrary(response)
+        setBookStatus(
+          options.find(
+            (option) => option.value === Number(readStatus || BookStatus.READ),
+          ) ?? options[0],
+        )
       } catch {
-        if (active) setLibrary({ success: false });
+        if (active) setLibrary({ success: false })
       }
-    });
-    return () => { active = false; };
-  }, [readStatus, retryCount]);
+    })
+    return () => {
+      active = false
+    }
+  }, [readStatus, retryCount])
 
   const booksList = bookHelper
     .filterBooksByStatus(library?.data ?? [], bookStatus.value)
-    .filter((book) => book.title.toLowerCase().includes(searchTerm.trim().toLowerCase()));
+    .filter((book) =>
+      book.title.toLowerCase().includes(searchTerm.trim().toLowerCase()),
+    )
 
   const handleChangeStatus = (newOption: Option) => {
-    setBookStatus(newOption);
-    setSearchTerm('');
-  };
+    setBookStatus(newOption)
+    setSearchTerm("")
+  }
 
   return (
     <>
       <header className='flex flex-wrap items-center justify-between gap-3'>
-        <h1 className='text-2xl/8 font-normal min-[600px]:text-[28px]/9'>My Library</h1>
+        <h1 className='text-2xl/8 font-normal min-[600px]:text-[28px]/9'>
+          My Library
+        </h1>
         <Button asChild>
-          <Link href='/highlights'><Highlighter aria-hidden='true' />Highlights</Link>
+          <Link href='/highlights'>
+            <Highlighter aria-hidden='true' />
+            Highlights
+          </Link>
         </Button>
       </header>
       <div className='flex min-w-0 flex-col gap-4 min-[1024px]:flex-row min-[1024px]:items-end min-[1024px]:justify-between min-[1024px]:gap-6'>
@@ -96,7 +122,9 @@ export default function LibraryContent() {
               onChange={(event) => setSearchTerm(event.target.value)}
               disabled={isLoading}
             />
-            <InputGroupAddon align='inline-start'><BookIcon aria-hidden='true' /></InputGroupAddon>
+            <InputGroupAddon align='inline-start'>
+              <BookIcon aria-hidden='true' />
+            </InputGroupAddon>
           </InputGroup>
         </div>
       </div>
@@ -106,12 +134,18 @@ export default function LibraryContent() {
         ) : !library?.success ? (
           <Empty>
             <EmptyHeader>
-              <EmptyMedia variant='icon'><CircleAlert aria-hidden='true' /></EmptyMedia>
+              <EmptyMedia variant='icon'>
+                <CircleAlert aria-hidden='true' />
+              </EmptyMedia>
               <EmptyTitle>Couldn’t load your library</EmptyTitle>
               <EmptyDescription>Try loading your books again.</EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
-              <Button type='button' variant='outline' onClick={() => setRetryCount((count) => count + 1)}>
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => setRetryCount((count) => count + 1)}
+              >
                 Try again
               </Button>
             </EmptyContent>
@@ -119,10 +153,18 @@ export default function LibraryContent() {
         ) : booksList.length === 0 ? (
           <Empty>
             <EmptyHeader>
-              <EmptyMedia variant='icon'><BookIcon aria-hidden='true' /></EmptyMedia>
-              <EmptyTitle>{searchTerm.trim() ? 'No matching titles' : 'No books in this view'}</EmptyTitle>
+              <EmptyMedia variant='icon'>
+                <BookIcon aria-hidden='true' />
+              </EmptyMedia>
+              <EmptyTitle>
+                {searchTerm.trim()
+                  ? "No matching titles"
+                  : "No books in this view"}
+              </EmptyTitle>
               <EmptyDescription>
-                {searchTerm.trim() ? 'Try a different title.' : 'Choose another reading status to browse your books.'}
+                {searchTerm.trim()
+                  ? "Try a different title."
+                  : "Choose another reading status to browse your books."}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -137,5 +179,5 @@ export default function LibraryContent() {
         )}
       </section>
     </>
-  );
+  )
 }

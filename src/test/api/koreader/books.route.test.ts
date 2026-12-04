@@ -31,17 +31,19 @@ describe('GET /api/koreader/books/[deviceCode]', () => {
       INSERT INTO readit_users (email) VALUES ('reader@test.com'), ('empty@test.com'), ('other@test.com');
       INSERT INTO readit_user_devices (device_code, user_email) VALUES
         ('reader', 'reader@test.com'), ('empty', 'empty@test.com'), ('other', 'other@test.com');
-      INSERT INTO readit_books (google_id, title, authors, user_email, id_book_status) VALUES
-        ('want', 'Want to read', 'Author', 'reader@test.com', ${BookStatus.WANT_TO_READ}),
-        ('reading', 'Reading', 'Author', 'reader@test.com', ${BookStatus.READING}),
-        ('read', 'Read', 'Author', 'reader@test.com', ${BookStatus.READ}),
-        ('unfinished', 'Unfinished', 'Author', 'reader@test.com', ${BookStatus.NOT_FINISH}),
-        ('unclassified', 'Unclassified', 'Author', 'reader@test.com', NULL),
-        ('other', 'Another user’s book', 'Author', 'other@test.com', ${BookStatus.READING});
+      INSERT INTO readit_books (google_id, title, authors, user_email, id_book_status, thumbnail_key, thumbnail_url) VALUES
+        ('want', 'Want to read', 'Author', 'reader@test.com', ${BookStatus.WANT_TO_READ}, 'books/want.jpg', 'https://read-it.site/books/want.jpg'),
+        ('reading', 'Reading', 'Author', 'reader@test.com', ${BookStatus.READING}, 'books/uploads/cover.jpg', NULL),
+        ('read', 'Read', 'Author', 'reader@test.com', ${BookStatus.READ}, NULL, 'https://books.google.com/books/content?id=read'),
+        ('unfinished', 'Unfinished', 'Author', 'reader@test.com', ${BookStatus.NOT_FINISH}, NULL, 'https://read-it.site/unfinished.jpg'),
+        ('unclassified', 'Unclassified', 'Author', 'reader@test.com', NULL, NULL, NULL),
+        ('other', 'Another user’s book', 'Author', 'other@test.com', ${BookStatus.READING}, NULL, NULL);
     `);
+    vi.stubEnv('THUMBNAIL_BASE_URL', 'https://covers.example.test/thumbnails/');
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await testDb.db.destroy();
     testDb.sqlite.close();
   });
@@ -56,8 +58,18 @@ describe('GET /api/koreader/books/[deviceCode]', () => {
       expect(books).toHaveLength(2);
       expect(books).toEqual(
         expect.arrayContaining([
-          { id: 1, googleId: 'want', bookInfo: 'Want to read - Author' },
-          { id: 2, googleId: 'reading', bookInfo: 'Reading - Author' },
+          {
+            id: 1,
+            googleId: 'want',
+            bookInfo: 'Want to read - Author',
+            thumbnailUrl: 'https://covers.example.test/thumbnails/want.jpg',
+          },
+          {
+            id: 2,
+            googleId: 'reading',
+            bookInfo: 'Reading - Author',
+            thumbnailUrl: 'https://covers.example.test/thumbnails/cover.jpg',
+          },
         ]),
       );
     },
@@ -68,9 +80,16 @@ describe('GET /api/koreader/books/[deviceCode]', () => {
 
     expect(response.status).toBe(200);
     const books = await response.json();
-    expect(books.map((book: { googleId: string }) => book.googleId).sort()).toEqual([
-      'read', 'reading', 'unclassified', 'unfinished', 'want',
-    ]);
+    expect(Object.fromEntries(books.map((book: { googleId: string; thumbnailUrl: string | null }) => [
+      book.googleId,
+      book.thumbnailUrl,
+    ]))).toEqual({
+      read: 'https://books.google.com/books/content?id=read',
+      reading: 'https://covers.example.test/thumbnails/cover.jpg',
+      want: 'https://covers.example.test/thumbnails/want.jpg',
+      unfinished: null,
+      unclassified: null,
+    });
   });
 
   it('returns an empty list when the device owner has no books', async () => {

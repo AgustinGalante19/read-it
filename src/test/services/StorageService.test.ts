@@ -26,11 +26,10 @@ describe('self-hosted thumbnails', () => {
       }))
       .mockResolvedValueOnce(new Response(null, { status: 201 }));
 
-    const cover = await uploadBookThumbnail('book', source);
-    expect(cover.key).toMatch(/^books\/uploads\/[a-f0-9-]{36}\.jpg$/);
-    expect(cover.url).toBeNull();
+    const key = await uploadBookThumbnail(source);
+    expect(key).toMatch(/^[a-f0-9-]{36}\.jpg$/);
     const [upload, options] = fetchMock.mock.calls[1];
-    expect(String(upload)).toBe(hostedBase + cover.key);
+    expect(String(upload)).toBe(hostedBase + key);
     expect(options).toMatchObject({
       method: 'PUT',
       redirect: 'error',
@@ -41,26 +40,79 @@ describe('self-hosted thumbnails', () => {
     });
   });
 
+  it('follows Open Library redirects to an archive image before uploading it', async () => {
+    const firstRedirect = 'https://archive.org/download/cover.jpg';
+    const archiveImage = 'https://ia800703.us.archive.org/cover.jpg';
+    fetchMock
+      .mockResolvedValueOnce(Response.redirect(firstRedirect))
+      .mockResolvedValueOnce(Response.redirect(archiveImage))
+      .mockResolvedValueOnce(new Response(new Uint8Array([255, 216, 255]), {
+        headers: { 'Content-Type': 'image/jpeg' },
+      }))
+      .mockResolvedValueOnce(new Response(null, { status: 201 }));
+
+    const key = await uploadBookThumbnail('https://covers.openlibrary.org/b/id/123-M.jpg');
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).slice(1)).toEqual([
+      firstRedirect,
+      archiveImage,
+      hostedBase + key,
+    ]);
+  });
+
+  it('rejects a redirect to a different host before making another request', async () => {
+    fetchMock.mockResolvedValueOnce(Response.redirect('https://unrelated.example/cover.jpg'));
+
+    await expect(uploadBookThumbnail(source)).rejects.toThrow('Unsupported thumbnail source');
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('requires the hosted service for uploads', async () => {
+    vi.stubEnv('THUMBNAIL_BASE_URL', '');
+
+    await expect(uploadBookThumbnail(source)).rejects.toThrow('THUMBNAIL_BASE_URL is required');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('only deletes new uploads and treats an already missing upload as deleted', async () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
-    await removeBookThumbnail('book', 'book.jpg');
-    await removeBookThumbnail('book', 'books/book.jpg');
-    await removeBookThumbnail('book', null);
+    fetchMock.mockImplementation(async () => new Response(null, { status: 404 }));
+    await removeBookThumbnail('book.jpg');
+    await removeBookThumbnail('books/book.jpg');
+    await removeBookThumbnail(null);
     expect(fetchMock).not.toHaveBeenCalled();
 
-    const key = 'books/uploads/3ee94d41-ded6-4bc2-9b12-b2bb1525a96a.jpg';
-    await removeBookThumbnail('book', key);
-    expect(fetchMock).toHaveBeenCalledOnce();
+    const key = '3ee94d41-ded6-4bc2-9b12-b2bb1525a96a.jpg';
+    await removeBookThumbnail('books/' + key);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await removeBookThumbnail(key);
+    await removeBookThumbnail('books/uploads/' + key);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(String(fetchMock.mock.calls[0][0])).toBe(hostedBase + key);
     expect(fetchMock.mock.calls[0][1]?.method).toBe('DELETE');
+    expect(String(fetchMock.mock.calls[1][0])).toBe(hostedBase + 'books/uploads/' + key);
+    expect(fetchMock.mock.calls[1][1]?.method).toBe('DELETE');
   });
 
   it('resolves both imported paths and preserves external fallbacks', () => {
     expect(resolveThumbnailUrl('book.jpg', source)).toBe(hostedBase + 'book.jpg');
-    expect(resolveThumbnailUrl('books/book.jpg', source)).toBe(hostedBase + 'books/book.jpg');
+    expect(resolveThumbnailUrl('books/book.jpg', source)).toBe(hostedBase + 'book.jpg');
+    expect(resolveThumbnailUrl('books/uploads/book.jpg', source)).toBe(hostedBase + 'book.jpg');
     expect(resolveThumbnailUrl(null, source)).toBe(source);
     expect(resolveThumbnailUrl('../book.jpg', source)).toBe(source);
     vi.stubEnv('THUMBNAIL_BASE_URL', '');
     expect(resolveThumbnailUrl('book.jpg', source)).toBe(source);
+    expect(resolveThumbnailUrl('book.jpg', 'https://read-it.site/book.jpg')).toBeNull();
+  });
+
+  it('uses the local reader in development when a LAN address is set', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('THUMBNAIL_LAN_IP', '192.168.0.112');
+    expect(resolveThumbnailUrl('books/book.jpg', source)).toBe('/api/dev-thumbnails/book.jpg');
+    expect(resolveThumbnailUrl('book.jpg', null, 'http://localhost:3000'))
+      .toBe('http://localhost:3000/api/dev-thumbnails/book.jpg');
+    expect(resolveThumbnailUrl(null, source)).toBe(source);
+
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(resolveThumbnailUrl('book.jpg', source)).toBe(hostedBase + 'book.jpg');
   });
 });

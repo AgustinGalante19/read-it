@@ -1,15 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import {
-  DeleteObjectCommand,
-  GetObjectCommand,
-  PutObjectCommand,
-} from '@aws-sdk/client-s3';
-import s3 from './storage/s3-client';
 import { getThumbnailBaseUrl } from './storage/thumbnail-urls';
 
-const BUCKET_PUBLIC_URL = process.env.NEXT_BUCKET_PUBLIC_URL || 'Invalid URL';
 const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
-const providerHosts = new Set(['books.google.com', 'books.googleusercontent.com', 'covers.openlibrary.org']);
+const MAX_COVER_REDIRECTS = 3;
+const openLibraryCoverHost = 'covers.openlibrary.org';
+const googleCoverHosts = new Set(['books.google.com', 'books.googleusercontent.com']);
+const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const imageExtensions = new Map([
   ['image/jpeg', 'jpg'],
   ['image/png', 'png'],
@@ -17,15 +13,12 @@ const imageExtensions = new Map([
   ['image/gif', 'gif'],
   ['image/avif', 'avif'],
 ]);
-const newThumbnailKey = /^books\/uploads\/[a-f0-9-]{36}\.(?:jpg|png|webp|gif|avif)$/;
+const ownedThumbnailKey = /^(?:books\/uploads\/)?[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.(?:jpg|png|webp|gif|avif)$/;
 
-function getObjectKey(googleId: string, extension: string): string {
-  return `books/${googleId}.${extension}`;
-}
-
-function buildPublicUrl(bucketPublicUrl: string, objectKey: string): string {
-  const normalizedBase = bucketPublicUrl.replace(/\/$/, '');
-  return `${normalizedBase}/${objectKey}`;
+function requireThumbnailBaseUrl(): URL {
+  const base = getThumbnailBaseUrl();
+  if (!base) throw new Error('THUMBNAIL_BASE_URL is required');
+  return base;
 }
 
 async function writeHostedThumbnail(
@@ -53,21 +46,38 @@ async function writeHostedThumbnail(
   }
 }
 
-export async function uploadBookThumbnail(
-  googleId: string,
-  imageUrl: string,
-): Promise<{ key: string | null; url: string | null }> {
-  const source = new URL(imageUrl);
-  if (!providerHosts.has(source.hostname) || source.username || source.password || source.port ||
-      (source.protocol !== 'http:' && source.protocol !== 'https:')) {
-    throw new Error('Unsupported thumbnail source');
-  }
-  source.protocol = 'https:';
+async function downloadThumbnail(imageUrl: string): Promise<Response> {
+  let source = new URL(imageUrl);
+  const fromOpenLibrary = source.hostname === openLibraryCoverHost;
+  if (source.protocol === 'http:') source.protocol = 'https:';
 
-  const response = await fetch(source, {
-    redirect: 'error',
-    signal: AbortSignal.timeout(10000),
-  });
+  const signal = AbortSignal.timeout(10000);
+  for (let redirects = 0; redirects <= MAX_COVER_REDIRECTS; redirects++) {
+    const { hostname, protocol, username, password, port } = source;
+    const allowedHost = fromOpenLibrary
+      ? hostname === openLibraryCoverHost || (redirects > 0 && (
+        hostname === 'archive.org' || /^ia\d+\.us\.archive\.org$/.test(hostname)
+      ))
+      : googleCoverHosts.has(hostname);
+    if (!allowedHost || protocol !== 'https:' || username || password || port) {
+      throw new Error('Unsupported thumbnail source');
+    }
+
+    const response = await fetch(source, { redirect: 'manual', signal });
+    if (!redirectStatuses.has(response.status)) return response;
+
+    const location = response.headers.get('location');
+    await response.body?.cancel();
+    if (!location) throw new Error('Thumbnail redirect is missing its location');
+    source = new URL(location, source);
+  }
+
+  throw new Error('Too many thumbnail redirects');
+}
+
+export async function uploadBookThumbnail(imageUrl: string): Promise<string> {
+  const base = requireThumbnailBaseUrl();
+  const response = await downloadThumbnail(imageUrl);
 
   if (!response.ok) {
     throw new Error(
@@ -87,59 +97,13 @@ export async function uploadBookThumbnail(
     throw new Error('Invalid thumbnail size');
   }
 
-  const base = getThumbnailBaseUrl();
-  if (base) {
-    const key = `books/uploads/${randomUUID()}.${extension}`;
-    await writeHostedThumbnail(base, key, 'PUT', { body, contentType });
-    return { key, url: null };
-  }
-
-  const objectKey = getObjectKey(googleId, extension);
-  await s3.send(
-    new PutObjectCommand({
-      Bucket: process.env.BUCKET_NAME,
-      Key: objectKey,
-      Body: Buffer.from(body),
-      ContentType: contentType,
-      CacheControl: 'public, max-age=31536000, immutable',
-    }),
-  );
-
-  return { key: null, url: buildPublicUrl(BUCKET_PUBLIC_URL, objectKey) };
+  const key = `${randomUUID()}.${extension}`;
+  await writeHostedThumbnail(base, key, 'PUT', { body, contentType });
+  return key;
 }
 
-export async function removeBookThumbnail(googleId: string, key: string | null): Promise<void> {
-  const base = getThumbnailBaseUrl();
-  if (base || key) {
-    // Imported covers can be shared across accounts. Only new uploads are owned by one row.
-    if (base && key && newThumbnailKey.test(key)) await writeHostedThumbnail(base, key, 'DELETE');
-    return;
-  }
-  await s3.send(
-    new DeleteObjectCommand({
-      Bucket: process.env.BUCKET_NAME!,
-      Key: `books/${googleId}.jpg`,
-    }),
-  );
-}
-
-export async function checkIfThumbnailExists(
-  googleId: string,
-): Promise<string | null> {
-  const possibleExtensions = ['jpg', 'jpeg'];
-  for (const ext of possibleExtensions) {
-    const objectKey = getObjectKey(googleId, ext);
-    try {
-      await s3.send(
-        new GetObjectCommand({
-          Bucket: process.env.BUCKET_NAME!,
-          Key: objectKey,
-        }),
-      );
-      return buildPublicUrl(BUCKET_PUBLIC_URL, objectKey);
-    } catch {
-      return null;
-    }
-  }
-  return null;
+export async function removeBookThumbnail(key: string | null): Promise<void> {
+  // Imported covers can be shared across accounts. Only generated uploads are owned by one row.
+  if (!key || !ownedThumbnailKey.test(key)) return;
+  await writeHostedThumbnail(requireThumbnailBaseUrl(), key, 'DELETE');
 }

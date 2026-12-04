@@ -7,7 +7,8 @@ const nextConfig: NextConfig = {
   images: {
     remotePatterns: [
       { hostname: 'books.google.com' },
-      { hostname: 'read-it.site' },
+      { protocol: 'https', hostname: 'books.googleusercontent.com' },
+      { protocol: 'https', hostname: 'covers.openlibrary.org', pathname: '/b/**' },
       ...(thumbnailBase ? [new URL('**', thumbnailBase)] : []),
     ],
   },

@@ -1,9 +1,28 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import bookRepository from '@/services/repositories/BookRepository';
+import { removeBookThumbnail, uploadBookThumbnail } from '@/services/StorageService';
 import { createTestDatabase } from '@/test/db/setupTestDb';
-import { BookStatus } from '@/types/Book';
+import { Book, BookStatus } from '@/types/Book';
 
 let testDb: ReturnType<typeof createTestDatabase>;
+const primaryKey = '48fdfcab-1bec-4306-a579-3ea70e3585f8.jpg';
+const secondKey = '3ee94d41-ded6-4bc2-9b12-b2bb1525a96a.jpg';
+const bookData: Book = {
+  id: 0,
+  google_id: 'g1',
+  title: 'Book 1',
+  authors: 'Author',
+  publish_date: '2025',
+  page_count: 100,
+  inserted_at: '',
+  start_date: null,
+  finish_date: null,
+  user_email: 'user@test.com',
+  tags: 'Fiction',
+  thumbnail_url: 'https://books.google.com/books/content?id=g1',
+  id_book_status: BookStatus.WANT_TO_READ,
+  book_type_id: 1,
+};
 
 vi.mock('@/services/database/kysely', () => {
   return {
@@ -20,12 +39,14 @@ vi.mock('@/services/database/kysely', () => {
 });
 
 vi.mock('@/services/StorageService', () => ({
-  uploadBookThumbnail: vi.fn().mockResolvedValue({ url: 'https://cdn.test/thumb.jpg', key: null }),
+  uploadBookThumbnail: vi.fn(),
   removeBookThumbnail: vi.fn(),
 }));
 
 describe('BookRepository (integration)', () => {
   beforeEach(async () => {
+    vi.mocked(uploadBookThumbnail).mockReset().mockResolvedValue(primaryKey);
+    vi.mocked(removeBookThumbnail).mockReset().mockResolvedValue(undefined);
     testDb = createTestDatabase();
     (globalThis as any).__kysely = testDb.db;
 
@@ -55,13 +76,7 @@ describe('BookRepository (integration)', () => {
   });
 
   it('creates and finds books by status', async () => {
-    await bookRepository.createBook({
-      google_id: 'g1',
-      title: 'Book 1',
-      user_email: 'user@test.com',
-      tags: 'Fiction',
-      thumbnail_url: 'http://thumb',
-    } as any);
+    await bookRepository.createBook(bookData);
 
     await testDb.db
       .insertInto('readit_books')
@@ -85,6 +100,35 @@ describe('BookRepository (integration)', () => {
 
     expect(want).toHaveLength(1);
     expect(reading).toHaveLength(1);
+  });
+
+  it('stores the uploaded key and deletes only the removed library entry’s upload', async () => {
+    await testDb.db.insertInto('readit_users').values({ email: 'other@test.com' }).execute();
+    await bookRepository.createBook(bookData);
+    vi.mocked(uploadBookThumbnail).mockResolvedValueOnce(secondKey);
+    await bookRepository.createBook({ ...bookData, user_email: 'other@test.com' });
+
+    await bookRepository.deleteBook('g1', bookData.user_email);
+
+    expect(uploadBookThumbnail).toHaveBeenCalledWith(bookData.thumbnail_url);
+    expect(removeBookThumbnail).toHaveBeenCalledTimes(1);
+    expect(removeBookThumbnail).toHaveBeenCalledWith(primaryKey);
+    expect(await testDb.db.selectFrom('readit_books')
+      .select(['user_email', 'thumbnail_key', 'thumbnail_url']).execute()).toEqual([
+      { user_email: 'other@test.com', thumbnail_key: secondKey, thumbnail_url: null },
+    ]);
+  });
+
+  it('cleans up the new upload when a duplicate library insert fails', async () => {
+    await bookRepository.createBook(bookData);
+    vi.mocked(uploadBookThumbnail).mockResolvedValueOnce(secondKey);
+
+    await expect(bookRepository.createBook(bookData)).rejects.toThrow();
+
+    expect(removeBookThumbnail).toHaveBeenCalledTimes(1);
+    expect(removeBookThumbnail).toHaveBeenCalledWith(secondKey);
+    expect(await testDb.db.selectFrom('readit_books').select('thumbnail_key').execute())
+      .toEqual([{ thumbnail_key: primaryKey }]);
   });
 
   it('updates status and dates', async () => {
