@@ -62,7 +62,6 @@ export default function LibraryContent() {
     startTransition(async () => {
       try {
         const response = await getMyBooks(BookStatus.ALL)
-        console.log(response)
         if (!active) return
         setLibrary(response)
         setBookStatus(
